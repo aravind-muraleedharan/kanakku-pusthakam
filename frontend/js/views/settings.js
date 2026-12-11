@@ -250,7 +250,7 @@ async function about(body) {
       <div class="ab-points">
         ${point('<path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><path d="M3 3l18 18"/>', "Works without internet", "Every screen, chart and export runs right here.")}
         ${point('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', "One file, yours", "Everything is saved in a single file on this computer.")}
-        ${point('<path d="M12 3v12M7 10l5 5 5-5M4 19h16"/>', "Backups you control", "Copied automatically every week, and to a pen drive whenever you choose.")}
+        ${point('<path d="M12 3v12M7 10l5 5 5-5M4 19h16"/>', "Backups you control", "Copied automatically each day, and to a folder or pen drive whenever you choose.")}
         ${point('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>', "Locked with two steps", "Your password plus a code from your phone.")}
       </div>
     </section>

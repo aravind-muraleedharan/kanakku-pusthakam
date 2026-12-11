@@ -129,7 +129,7 @@ function kpis(t, s, d) {
           : s.next_due ? `next due <b>${esc(dateLabel(s.next_due))}</b>` : "all paid", missed ? "var(--warn)" : "var(--income)")
       + kpi("Paid in", money(s.paid_in ?? s.invested), `${money(s.instalment)} a month`, "var(--invest)")
       + (s.kuri && !s.closed
-        ? kpi("Amount received", money(s.kuri.amount), s.to_pay ? `<span class="c-expense">${money(s.to_pay)} still to pay in</span> | ${esc(dateLabel(s.kuri.date))}`
+        ? kpi("Amount received", money(s.kuri.amount), s.left_instalments ? `<span class="c-expense">${s.left_instalments} instalment${s.left_instalments === 1 ? "" : "s"} left | about ${money(s.to_pay)}</span><br>${esc(dateLabel(s.kuri.date))}`
             : esc(dateLabel(s.kuri.date)), "var(--income)").replace('<div class="panel kpi"', `<div data-open-entry="${s.kuri.id}" title="Open this entry" class="panel kpi kpi-click"`)
         : kpi("Gain", s.closed ? signed(s.realised_gain) : "—", s.closed ? "received minus paid in" : "worked out when the chit ends", "var(--income)"))
       + kpi("Ends", d.maturity_date ? esc(dateLabel(d.maturity_date)) : "—", "last instalment", "var(--redeem)");
@@ -327,7 +327,8 @@ function metal(s) {
         <td class="hide-sm">${esc(i.bill_name || "—")}</td>
         <td class="hide-sm small">${esc(i.doc || "—")}</td>
         <td class="num">${i.sold_date ? `Sold ${money(i.sold_amount)}<div class="cell-sub">${esc(dateLabel(i.sold_date))}</div>` : `<span class="faint">Holding</span>`}</td>
-        <td class="right" style="white-space:nowrap">${i.sold_date || !inv.account.active || inv.summary.scheme ? "" : `<button class="btn btn-sm" data-sell="${i.id}">Sell</button>`}
+        <td class="right" style="white-space:nowrap"><button class="btn btn-ghost btn-sm" data-edit-item="${i.id}" title="Edit" aria-label="Edit">✎ Edit</button>
+          ${i.sold_date || !inv.account.active || inv.summary.scheme ? "" : `<button class="btn btn-sm" data-sell="${i.id}">Sell</button>`}
           ${i.entry_id || i.sold_entry_id ? "" : `<button class="btn btn-ghost btn-sm btn-danger" data-del-item="${i.id}" aria-label="Delete">✕</button>`}</td>
       </tr>`).join("")}</tbody></table></div>`
       : `<div class="empty small">Nothing added yet. Add each purchase with its weight.</div>`}</div></section>`;
@@ -471,6 +472,7 @@ function wire() {
 
   // gold / silver
   on("[data-do=item]", () => itemModal());
+  on("[data-edit-item]", (b) => itemModal(s.items.find((i) => String(i.id) === b.dataset.editItem)));
   on("[data-sell]", (b) => {
     const it = s.items.find((i) => String(i.id) === b.dataset.sell);
     modal({
@@ -552,32 +554,44 @@ function actionModal(r) {
   return p;
 }
 
-function itemModal() {
+/** Add a purchase / instalment, or edit one (r). Amount, rate and weight are all as on the bill. */
+function itemModal(r = null) {
   const a = inv.account, metal = inv.details.inv_type, w = metalWords();
   const own = !inv.type.builtin;
   const presets = metal === "gold" ? [["24K | 999", 99.9], ["24K | 995", 99.5], ["22K | 916", 91.6], ["18K | 750", 75]]
     : [["999", 99.9], ["Sterling | 925", 92.5]];
   const payFrom = [...banks(true).map((b) => ({ id: b.id, name: b.name })), { id: "", name: "Already paid earlier (don't record a payment)" }];
+  const purity = r ? r.purity : metal === "gold" ? 91.6 : 99.9;
+  const purities = presets.some(([, v]) => v === purity) ? presets : [...presets, [`${purity}%`, purity]];
+  const what = inv.summary.scheme ? "instalment" : "purchase";
+  // editing: the payment stays where it is (its account is changed on the payment, in Transactions)
+  const paid = r && r.entry_id ? (inv.summary.flows || []).find((f) => f.id === r.entry_id) : null;
+  const paidFrom = !r ? `${fld("*Paid From", `<select name="paid_from_account_id">${options(payFrom, banks()[0]?.id)}</select>`, "The account it was paid from")}
+      ${fld("Payment mode", modeSelect(M, "payment_mode_id", banks()[0]?.id))}`
+    : `<div class="full field"><label>Paid From</label><div class="small" style="padding:6px 0">${paid
+      ? `${esc(paid.from_account || "—")}${paid.payment_mode ? ` | ${esc(paid.payment_mode)}` : ""}
+         <span class="faint">| the amount and date here change that payment too. To change the account, <a href="#/edit/${r.entry_id}">open the payment</a>.</span>`
+      : `<span class="faint">Already paid earlier (no payment recorded)</span>`}</div></div>`;
   const p = modal({
-    title: w.title,
+    title: r ? `Edit ${what}` : w.title,
     wide: true,
-    submitLabel: "Add",
+    submitLabel: r ? "Save" : "Add",
     body: `<div class="form-grid">
-      ${dateFld()}
-      ${fld("*Amount Paid (₹)", `<input name="total_paid" id="it-paid" inputmode="decimal" required value="${esc(inv.summary.scheme ? inv.summary.instalment ?? "" : "")}">`, "Everything paid, incl. GST")}
-      ${fld("*Buy Rate (₹/g)", `<input name="rate" id="it-rate" inputmode="decimal" required>`, `${metal === "gold" ? "Gold" : "Silver"} rate per gram that day`)}
-      ${fld("*Weight (grams)", `<input name="grams" id="it-grams" inputmode="decimal" required>`, "As on the bill")}
-      ${own ? fld("*Purity", `<select name="purity">${presets.map(([l, v], i) => `<option value="${v}" ${i === (metal === "gold" ? 2 : 0) ? "selected" : ""}>${l}</option>`).join("")}</select>`) : ""}
-      ${fld("Bill Name", `<input name="bill_name" maxlength="80" placeholder="Name on the bill">`)}
-      ${fld("*Paid From", `<select name="paid_from_account_id">${options(payFrom, banks()[0]?.id)}</select>`, "The account it was paid from")}
-      ${fld("Payment mode", modeSelect(M, "payment_mode_id", banks()[0]?.id))}
-      <div class="full">${fld("Transaction Document", `<input name="doc" maxlength="200" placeholder="e.g. bill / invoice no., UPI ref, or where the receipt is kept">`)}</div>
-      <div class="full">${noteFld()}</div></div>`,
-    onSubmit: (v) => act(api.invPost(a.id, "items", v), inv.summary.scheme ? "Instalment recorded" : "Purchase added"),
+      ${dateFld(r ? r.date : todayISO())}
+      ${fld("*Amount Paid (₹)", `<input name="total_paid" id="it-paid" inputmode="decimal" required value="${esc(r ? r.total_paid : inv.summary.scheme ? inv.summary.instalment ?? "" : "")}">`, "Everything paid, incl. GST")}
+      ${fld("*Buy Rate (₹/g)", `<input name="rate" id="it-rate" inputmode="decimal" required value="${esc(r?.rate ?? "")}">`, `${metal === "gold" ? "Gold" : "Silver"} rate per gram, as on the bill`)}
+      ${fld("*Weight (grams)", `<input name="grams" id="it-grams" inputmode="decimal" required value="${esc(r?.grams ?? "")}">`, "As on the bill")}
+      ${own ? fld("*Purity", `<select name="purity">${purities.map(([l, v]) => `<option value="${v}" ${v === purity ? "selected" : ""}>${l}</option>`).join("")}</select>`) : ""}
+      ${fld("Bill Name", `<input name="bill_name" maxlength="80" placeholder="Name on the bill" value="${esc(r?.bill_name ?? "")}">`)}
+      ${paidFrom}
+      <div class="full">${fld("Transaction Document", `<input name="doc" maxlength="200" placeholder="e.g. bill / invoice no., UPI ref, or where the receipt is kept" value="${esc(r?.doc ?? "")}">`)}</div>
+      <div class="full">${noteFld(r?.note ?? "")}</div></div>`,
+    onSubmit: (v) => act(r ? api.invPut(a.id, `items/${r.id}`, v) : api.invPost(a.id, "items", v),
+      r ? "Saved" : inv.summary.scheme ? "Instalment recorded" : "Purchase added"),
   });
-  linkModeToAccount($("#modal-root"), "paid_from_account_id", "payment_mode_id", M);
-  // weight = amount ÷ rate, filled in until you type your own
-  let typed = false;
+  if (!r) linkModeToAccount($("#modal-root"), "paid_from_account_id", "payment_mode_id", M);
+  // weight = amount ÷ rate, filled in until you type your own (an edit keeps the weight already recorded)
+  let typed = !!r;
   $("#it-grams").addEventListener("input", () => { typed = true; });
   const fill = () => {
     const paid = parseFloat($("#it-paid").value.replace(/,/g, "")), rate = parseFloat($("#it-rate").value.replace(/,/g, ""));

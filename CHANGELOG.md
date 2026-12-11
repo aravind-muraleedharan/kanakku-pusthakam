@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.1.0 (2026-12-11)
+
+### New
+- **Dues & Reminders:** one page for everything to pay this month, with a count on the menu's bell. RD, chit and
+  gold scheme instalments, loan EMIs and credit card bills show up by themselves and tick themselves once paid.
+  Anything else (school fee, internet, rent) is added with **+ Add → New reminder**, or **+ Due date** under a line in
+  Monthly Budget, and ticked with ✓ Mark paid. Tiles for Due this month, Paid so far, Left to pay and Overdue; the
+  dashboard shows one line when something is overdue or due within a week
+- **Accounts can't be overdrawn:** a transaction that would take a bank, cash or wallet balance below zero, or a
+  credit card past its limit, is refused, with the account, the day and the amount. Checked on every day from the
+  entry onwards (so things entered out of order still work), for adding, editing and deleting
+- **Closed investments:** what was put in, what came back and the period it was held (e.g. "Dec 2024 – Nov 2026,
+  1 yr 11 mo"), with filters by type, financial year closed and name. Back from one returns to the open list
+- **Gold and silver purchases and instalments can be edited** (✎ Edit on each row); a linked payment follows
+
+### Changed
+- **Gold and silver:** the amount, the buy rate and the weight are all needed, as on the bill
+- **Pop-up forms** check every field marked * before saving, and say which one is missing
+- **Login screens:** shorter, with the explanations behind ⓘ, the links in a strip at the foot of the card, and
+  "Your data stays on this computer ⓘ" at the bottom
+- **Dark theme:** no coloured fills behind red / green items (they looked brown and olive on navy); the colour is in
+  the text and a line, and the chosen transaction type is underlined
+- **Chit funds:** after taking the kuri, "N instalments left | about ₹X" (it used to show received minus paid)
+
+### Fixed
+- Typing in the Transactions search no longer loses the cursor (or letters) when the list reloads
+- Editing a transaction of a closed investment no longer asks you to choose the account again
+- Settings → About said backups are made weekly; they are daily
+
 ## 2.0.0 (2026-11-22)
 
 A big redesign: every page was reworked for clarity, with plain wording and short ⓘ help where a term needs it.

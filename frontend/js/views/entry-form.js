@@ -63,6 +63,9 @@ export async function render(params) {
           payment_mode_id: "", payment_mode_other: "", principal_amount: "", note: "",
           metal_rate: "", metal_grams: "", metal_purity: "91.6" };
     applyRemembered();
+    // opened with a payment in mind (e.g. "Pay card" from Dues & Reminders): that account and amount
+    if (params.to && accountsFor("to").some((a) => String(a.id) === String(params.to))) v.to_account_id = params.to;
+    if (params.amount && +params.amount > 0) { v.amount = String(params.amount); v.date = todayISO(); }
   }
   draw();
   refreshMetal();
@@ -94,7 +97,8 @@ function accountsFor(side) {
     if (v.type === "invest" && a.kind === "investment" && a.inv_type === "fd") return false;   // an FD gets its deposit when added
     return kinds.includes(a.kind);
   };
-  return active(M.accounts).filter((a) => ok(a) || String(a.id) === String(v[side + "_account_id"]));
+  // the account this entry already uses stays in the list even if it's closed since (a closed FD's own entries)
+  return M.accounts.filter((a) => (a.active && ok(a)) || String(a.id) === String(v[side + "_account_id"]));
 }
 
 function defaultMode() {
@@ -181,7 +185,7 @@ function metalFields() {
     : `No weight was recorded for this payment yet. Enter it here and it's added to <b>${esc(metal.name)}</b> as this ${what}.`;
   return `<div class="full callout">${note}</div>`
     + field("metal_rate", "Buy rate (₹/g)", `<input id="f-metal_rate" name="metal_rate" inputmode="decimal" value="${esc(v.metal_rate)}" placeholder="0">`,
-      { hint: `${word} rate per gram that day` })
+      { hint: `${word} rate per gram, as on the bill` })
     + field("metal_grams", "Weight (grams)", `<input id="f-metal_grams" name="metal_grams" inputmode="decimal" value="${esc(v.metal_grams)}" placeholder="0.000">`,
       { hint: "Worked out from amount ÷ rate; change it to what the bill says" })
     + (metal.own ? field("metal_purity", "Purity", `<select id="f-metal_purity" name="metal_purity">${presets.map(([l, val]) =>
@@ -395,11 +399,12 @@ async function save(another) {
   try {
     if (editing) {
       const weigh = metal && v.type === "invest";
-      if (weigh && !(parseFloat(String(v.metal_grams).replace(/,/g, "")) > 0) && metal.item) {
-        showError({ field: "metal_grams", message: "Enter the weight in grams" }); return;
+      // gold / silver: amount, rate and weight are all as on the bill
+      for (const [k, msg] of weigh ? [["metal_rate", "Enter the buy rate per gram"], ["metal_grams", "Enter the weight in grams"]] : []) {
+        if (!(parseFloat(String(v[k]).replace(/,/g, "")) > 0)) { showError({ field: k, message: msg }); return; }
       }
       await api.updateEntry(editing.id, payload);
-      if (weigh && parseFloat(String(v.metal_grams).replace(/,/g, "")) > 0) {
+      if (weigh) {
         await api.invPut(metal.id, `payments/${editing.id}/weight`,
           { grams: v.metal_grams, rate: v.metal_rate, purity: metal.own ? v.metal_purity : "" });
       }

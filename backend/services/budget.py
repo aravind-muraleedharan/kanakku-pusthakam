@@ -80,6 +80,28 @@ def _item(item_id):
     return it
 
 
+def _reminder(p, kind):
+    """An expense line's reminder: a link ("investment:12", "loan:3", "card:5") or a due day (1-31), or neither."""
+    if kind != "expense":
+        return None, None, None
+    link = str(p.get("link") or "").strip()
+    if link:
+        from .dues import link_choices
+        k, _, i = link.partition(":")
+        if not any(c["kind"] == k and str(c["id"]) == i for c in link_choices()):
+            raise ApiError("Choose what this pays for", field="link")
+        return None, k, int(i)
+    raw = p.get("due_day")
+    if raw in (None, ""):
+        return None, None, None
+    try:
+        day = int(raw)
+        assert 1 <= day <= 31
+    except (TypeError, ValueError, AssertionError):
+        raise ApiError("Due on: a day of the month, 1 to 31", field="due_day")
+    return day, None, None
+
+
 def add_item(p):
     kind = (p or {}).get("kind")
     if kind not in KINDS:
@@ -87,17 +109,26 @@ def add_item(p):
     name = _name(p.get("name"))
     if one("SELECT 1 FROM budget_items WHERE kind = ? AND name = ?", (kind, name)):
         raise ApiError(f"'{name}' is already in the budget", field="name")
-    cur = get_db().execute("INSERT INTO budget_items (kind, name) VALUES (?, ?)", (kind, name))
+    day, lk, li = _reminder(p, kind)
+    cur = get_db().execute("INSERT INTO budget_items (kind, name, due_day, link_kind, link_id) VALUES (?, ?, ?, ?, ?)",
+                           (kind, name, day, lk, li))
     get_db().commit()
     return _item(cur.lastrowid)
 
 
 def rename_item(item_id, p):
+    """Rename an item; for an expense, also set its reminder (when sent)."""
     it = _item(item_id)
-    name = _name((p or {}).get("name"))
+    p = p or {}
+    name = _name(p.get("name"))
     if one("SELECT 1 FROM budget_items WHERE kind = ? AND name = ? AND id != ?", (it["kind"], name, item_id)):
         raise ApiError(f"'{name}' is already in the budget", field="name")
-    get_db().execute("UPDATE budget_items SET name = ? WHERE id = ?", (name, item_id))
+    if "due_day" in p or "link" in p:
+        day, lk, li = _reminder(p, it["kind"])
+    else:
+        day, lk, li = it["due_day"], it["link_kind"], it["link_id"]
+    get_db().execute("UPDATE budget_items SET name = ?, due_day = ?, link_kind = ?, link_id = ? WHERE id = ?",
+                     (name, day, lk, li, item_id))
     get_db().commit()
 
 
@@ -106,6 +137,45 @@ def delete_item(item_id):
     get_db().execute("DELETE FROM budget_entries WHERE item_id = ?", (item_id,))
     get_db().execute("DELETE FROM budget_items WHERE id = ?", (item_id,))
     get_db().commit()
+
+
+def add_reminder(p, today=None):
+    """From Dues & Reminders: a payment with a due day (or a link), kept as a Monthly Budget expense line.
+    repeats "every": the amount goes in every month of the plan (months that already have one keep it);
+    "once": this month only. This month is added to the plan if it isn't there."""
+    p = p or {}
+    today = today or date.today()
+    name = _name(p.get("name"))
+    try:
+        amount = to_paise(p.get("amount"))
+    except (TypeError, ValueError):
+        amount = None
+    if not amount or amount <= 0:
+        raise ApiError("Enter the amount", field="amount")
+    day, lk, li = _reminder(p, "expense")
+    if not day and not lk:
+        raise ApiError("Enter the day it's due, 1 to 31", field="due_day")
+    cur = _cur(today)
+    if cur not in months(today):
+        if len(months(today)) >= MAX_MONTHS:
+            raise ApiError(f"Monthly Budget already has {MAX_MONTHS} months and this month isn't one of them. Delete one there first.")
+        add_month(cur, today)
+    conn = get_db()
+    it = one("SELECT * FROM budget_items WHERE kind = 'expense' AND name = ?", (name,))
+    if it:
+        conn.execute("UPDATE budget_items SET due_day = ?, link_kind = ?, link_id = ? WHERE id = ?", (day, lk, li, it["id"]))
+        iid = it["id"]
+    else:
+        iid = conn.execute("INSERT INTO budget_items (kind, name, due_day, link_kind, link_id) VALUES ('expense', ?, ?, ?, ?)",
+                           (name, day, lk, li)).lastrowid
+    for m in (months(today) if p.get("repeats") == "every" else [cur]):
+        has = one("SELECT amount FROM budget_entries WHERE item_id = ? AND month = ?", (iid, m))
+        if m != cur and has and has["amount"]:
+            continue                                         # a later month already planned keeps its own amount
+        conn.execute("""INSERT INTO budget_entries (item_id, month, amount) VALUES (?, ?, ?)
+                        ON CONFLICT (item_id, month) DO UPDATE SET amount = excluded.amount,
+                        updated_at = datetime('now', 'localtime')""", (iid, m, amount))
+    conn.commit()
 
 
 # ---------------------------------------------------------------- amounts, notes, ticks
@@ -145,6 +215,8 @@ def save(month, items, today=None):
         if "done" in it:
             if item["kind"] != "expense":
                 raise ApiError("Only payments (expenses) can be ticked as done")
+            if item["link_kind"]:
+                raise ApiError("This one ticks itself once its payment is recorded")
             done = 1 if it["done"] in (True, 1, "1", "true") else 0
         if amount is None and note is None and not done:
             conn.execute("DELETE FROM budget_entries WHERE item_id = ? AND month = ?", (iid, month))
@@ -195,7 +267,13 @@ def sheet(today=None):
     cur = _cur(today)
     ms = months(today)
     ms_q = ms or ["0000-00"]                               # no months: keep the query valid
-    items = rows("SELECT id, kind, name FROM budget_items ORDER BY kind, name COLLATE NOCASE")
+    items = rows("SELECT id, kind, name, due_day, link_kind, link_id FROM budget_items ORDER BY kind, name COLLATE NOCASE")
+    # a linked line is ticked by its payment: look each plan month up once
+    from . import dues
+    linked = any(it["link_kind"] for it in items)
+    sched = {m: dues.scheduled(m, today) for m in ms} if linked else {}
+    choices_ = dues.link_choices()
+    link_name = {(c["kind"], c["id"]): c["name"] for c in choices_}
     ent = {}
     for r in rows(f"SELECT * FROM budget_entries WHERE month IN ({','.join('?' * len(ms_q))})", tuple(ms_q)):
         ent[(r["item_id"], r["month"])] = r
@@ -207,6 +285,9 @@ def sheet(today=None):
             e = ent.get((it["id"], m))
             amt = e["amount"] if e else None
             done = bool(e and e["done"]) if it["kind"] == "expense" else False
+            if it["link_kind"]:
+                src = sched[m].get((it["link_kind"], it["link_id"]))
+                done = bool(src and src["paid"])
             cells[m] = {"amount": to_rupees(amt), "note": e["note"] if e else None, "done": done}
             tot[m][it["kind"]] += amt or 0
             if it["kind"] == "expense" and amt:
@@ -214,7 +295,9 @@ def sheet(today=None):
                 if done:
                     tot[m]["paid"] += amt
                     tot[m]["done"] += 1
-        out[it["kind"]].append({"id": it["id"], "name": it["name"], "cells": cells})
+        out[it["kind"]].append({"id": it["id"], "name": it["name"], "cells": cells, "due_day": it["due_day"],
+                                "link": f"{it['link_kind']}:{it['link_id']}" if it["link_kind"] else None,
+                                "link_name": link_name.get((it["link_kind"], it["link_id"])) if it["link_kind"] else None})
     has = {m: any(ent.get((it["id"], m)) for it in items) for m in ms}
     columns = []
     for i, m in enumerate(ms):
@@ -229,4 +312,5 @@ def sheet(today=None):
             "still_to_pay": to_rupees(T["expense"] - T["paid"]), "balance": to_rupees(T["income"] - T["expense"]),
             "items": T["items"], "done": T["done"],
         })
-    return {"months": columns, "can_add": choices(today), "max_months": MAX_MONTHS, "income": out["income"], "expense": out["expense"]}
+    return {"months": columns, "can_add": choices(today), "max_months": MAX_MONTHS, "income": out["income"], "expense": out["expense"],
+            "link_choices": choices_}

@@ -85,6 +85,8 @@ export const api = {
 
   // monthly budget: own items, up to three months
   budget: () => request("GET", "/api/budget"),
+  dues: () => request("GET", "/api/dues"),
+  duesAdd: (data) => request("POST", "/api/dues/reminders", data),
   budgetAddItem: (data) => request("POST", "/api/budget/items", data),
   budgetRenameItem: (id, data) => request("PUT", `/api/budget/items/${id}`, data),
   budgetDeleteItem: (id) => request("DELETE", `/api/budget/items/${id}`),

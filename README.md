@@ -52,7 +52,10 @@ Stop the app with **Ctrl+C** in the terminal.
 - **Your own investment types** (e.g. Mutual funds, working like Stocks) with their own extra fields
 - **Loans & EMIs:** credit card EMIs and personal loans with the full schedule, interest worked out from the EMI,
   prepayments (reduce tenure or EMI), and only the interest counted as an expense; add your own loan types
-- **Coming up:** the next EMIs, deposit instalments and interest payouts on the dashboard
+- **Dues & Reminders:** everything to pay this month in one place: RD and chit instalments, EMIs and card bills by
+  themselves, plus your own reminders (school fee, internet, rent). A count on the menu and a line on the dashboard
+  when something is overdue or due within a week
+- **Never overdrawn:** a bank, cash or wallet balance can't go below zero, and a card can't go past its limit
 - **ⓘ help** next to terms that need a word of explanation
 - **Reports:** a Summary (totals with ▲/▼ against the period before, a chart, month by month, how you paid) and
   Categories (a share strip and a category × month heat map); any period including the Indian financial year
@@ -71,7 +74,8 @@ Stop the app with **Ctrl+C** in the terminal.
 | ![Loans and EMIs](docs/screenshots/loans.png) | ![Dark theme](docs/screenshots/dashboard-dark.png) |
 | ![Add an entry](docs/screenshots/add-entry.png) | ![Reports](docs/screenshots/reports.png) |
 | ![Transactions](docs/screenshots/transactions.png) | ![Monthly Budget](docs/screenshots/budget.png) |
-| ![Settings](docs/screenshots/settings.png) | ![Login with authenticator](docs/screenshots/login-code.png) |
+| ![Dues and Reminders](docs/screenshots/dues.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Login with authenticator](docs/screenshots/login-code.png) | |
 
 ## How it counts money
 

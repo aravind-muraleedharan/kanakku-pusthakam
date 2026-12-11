@@ -103,13 +103,46 @@ function row(kind, r) {
     return `<td class="l bx-amt bx-m${i} ${done ? "is-done" : ""}"><div class="amount-wrap"><input type="text" inputmode="decimal" data-key="${key}"
         data-item="${r.id}" data-m="${c.month}" value="${x.amount === null ? "" : esc(money(x.amount).replace("₹", ""))}" aria-label="${esc(r.name)}, ${esc(monthLabel(c.month))}"></div>
         ${x.note ? `<span class="note-txt">${esc(x.note)}</span>` : ""}</td>
-      <td class="bx-done bx-m${i} ${done ? "is-done" : ""}">${kind === "expense"
-        ? `<button type="button" class="tick ${done ? "on" : ""}" data-tick="${key}" data-key="t:${key}" aria-pressed="${done}" aria-label="${done ? "Paid" : "Mark as paid"}: ${esc(r.name)}, ${esc(monthName(c.month))}">${TICK}</button>` : ""}</td>
+      <td class="bx-done bx-m${i} ${done ? "is-done" : ""}">${kind !== "expense" ? ""
+        : r.link ? `<span class="tick auto ${done ? "on" : ""}" role="img" title="${done ? "Paid" : "Ticks itself once this payment is recorded"}"
+            aria-label="${done ? "Paid" : "Not paid yet"}: ${esc(r.name)}, ${esc(monthName(c.month))}">${TICK}</span>`
+        : `<button type="button" class="tick ${done ? "on" : ""}" data-tick="${key}" data-key="t:${key}" aria-pressed="${done}" aria-label="${done ? "Paid" : "Mark as paid"}: ${esc(r.name)}, ${esc(monthName(c.month))}">${TICK}</button>`}</td>
       <td class="bx-note bx-m${i} ${done ? "is-done" : ""}"><button type="button" class="pen ${x.note ? "on" : ""}" data-note="${key}" data-key="n:${key}" title="${esc(x.note || "Add a note")}" aria-label="${x.note ? "Note: " + esc(x.note) : "Add a note"}">${NOTE}</button></td>`;
   }).join("");
-  return `<tr class="bx-row"><td class="bx-name"><div class="row-in"><span class="cell-main">${esc(r.name)}</span>
-      <span class="bx-rowacts"><button type="button" class="bx-ico" data-rename="${r.id}" data-kind="${kind}" title="Rename" aria-label="Rename ${esc(r.name)}">✎</button>
+  // expenses: the reminder under the name - its tag, or "+ Due date" to add one (both open the same form)
+  const edit = `data-rename="${r.id}" data-kind="${kind}"`;
+  const due = kind !== "expense" ? ""
+    : `<span class="bx-sub">${r.link_name ? `<button type="button" class="bx-due" ${edit} title="Its date and ✓ come from this payment">↻ ${esc(r.link_name)}</button>`
+      : r.due_day ? `<button type="button" class="bx-due" ${edit} title="Shown in Dues &amp; Reminders. Click to change">Due ${ordinal(r.due_day)}</button>`
+      : `<button type="button" class="bx-adddue" ${edit}>+ Due date</button>`}</span>`;
+  return `<tr class="bx-row"><td class="bx-name"><div class="row-in"><span class="cell-main">${esc(r.name)}${due}</span>
+      <span class="bx-rowacts"><button type="button" class="bx-ico" data-rename="${r.id}" data-kind="${kind}" title="${kind === "expense" ? "Edit: name and due date" : "Rename"}" aria-label="Edit ${esc(r.name)}">✎</button>
       <button type="button" class="bx-ico del" data-delitem="${r.id}" data-name="${esc(r.name)}" title="Delete item" aria-label="Delete ${esc(r.name)}">${BIN}</button></span></div></td>${cells}</tr>`;
+}
+
+const ordinal = (n) => n + ([, "st", "nd", "rd"][(n % 100 >> 3) ^ 1 && n % 10] || "th");
+
+/** An expense line's reminder (Dues & Reminders): link it to an RD / loan / card, or give it a due day. */
+function reminderFields(r = null) {
+  const groups = {};
+  (g.link_choices || []).forEach((c) => { (groups[c.group] ||= []).push(c); });
+  const opts = Object.entries(groups).map(([label, list]) => `<optgroup label="${esc(label)}">${list.map((c) => {
+    const v = `${c.kind}:${c.id}`;
+    return `<option value="${v}" ${r?.link === v ? "selected" : ""}>${esc(c.name)}${c.no_due_day ? " (set its due day in Cash & Credit)" : ""}</option>`;
+  }).join("")}</optgroup>`).join("");
+  return `<div class="field"><label>Pays for</label><select name="link" id="bx-link"><option value="">Nothing else: I'll set a due day</option>${opts}</select>
+      <div class="hint">An RD, chit, loan or card bill: its date comes from there, and ✓ ticks itself once paid.</div></div>
+    <div class="field" id="bx-dueday"><label>Due on (day of the month)</label>
+      <input name="due_day" inputmode="numeric" maxlength="2" placeholder="e.g. 10" value="${r?.due_day ?? ""}">
+      <div class="hint">Optional: a reminder in Dues &amp; Reminders, each month this line has an amount.</div></div>`;
+}
+
+function bindReminder() {
+  const link = $("#bx-link"), day = $("#bx-dueday");
+  if (!link) return;
+  const sync = () => { const on = !link.value; day.classList.toggle("hidden", !on); $("input", day).disabled = !on; };
+  link.addEventListener("change", sync);
+  sync();
 }
 
 const findItem = (id) => [...g.income, ...g.expense].find((x) => String(x.id) === String(id));
@@ -148,23 +181,30 @@ function bind() {
     modal({
       title: `New ${kind} item`, submitLabel: "Add",
       body: `<div class="field"><label class="req">Name</label><input name="name" required maxlength="60" placeholder="${kind === "income" ? "e.g. Salary, Rent received" : "e.g. House rent, Milk, School fees"}">
-        <div class="hint">For the budget only: it isn't added to your categories.</div></div>`,
+        <div class="hint">For the budget only: it isn't added to your categories.</div></div>${kind === "expense" ? reminderFields() : ""}`,
       onSubmit: async (v) => {
-        g = await api.budgetAddItem({ kind, name: v.name });
+        g = await api.budgetAddItem({ kind, ...v });
         paint();
         const it = g[kind].find((x) => x.name.toLowerCase() === v.name.trim().replace(/\s+/g, " ").toLowerCase());
         if (it) $(`input[data-item="${it.id}"]`)?.focus();
         return true;
       },
     });
+    bindReminder();
   }));
   $$("[data-rename]").forEach((b) => b.addEventListener("click", () => {
-    const r = findItem(b.dataset.rename);
+    const r = findItem(b.dataset.rename), expense = b.dataset.kind === "expense";
     modal({
-      title: "Rename item", submitLabel: "Save",
-      body: `<div class="field"><label class="req">Name</label><input name="name" required maxlength="60" value="${esc(r.name)}"></div>`,
-      onSubmit: async (v) => { g = await api.budgetRenameItem(r.id, { name: v.name }); paint(); return true; },
+      title: expense ? "Edit item" : "Rename item", submitLabel: "Save",
+      body: `<div class="field"><label class="req">Name</label><input name="name" required maxlength="60" value="${esc(r.name)}"></div>
+        ${expense ? reminderFields(r) : ""}`,
+      onSubmit: async (v) => {
+        g = await api.budgetRenameItem(r.id, expense ? { due_day: "", ...v } : { name: v.name });
+        paint();
+        return true;
+      },
     });
+    bindReminder();
   }));
   $$("[data-delitem]").forEach((b) => b.addEventListener("click", async () => {
     if (!(await confirmDialog(`Delete “${b.dataset.name}”?`, "This item will be removed from every month, along with its amounts, notes and ticks. Are you sure?"))) return;

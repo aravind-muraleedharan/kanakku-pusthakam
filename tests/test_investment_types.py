@@ -138,7 +138,7 @@ class InvestmentTypesTest(unittest.TestCase):
         tree = self.types()["Gold Tree"]
         g = self.new(name="Kalpavriksha", type_id=tree["id"])
         g = self.c.post(f"/api/investments/{g['account']['id']}/items", json={
-            "description": "Gold tree", "grams": "25", "purity": "91.6", "total_paid": "180000", "date": TODAY}).get_json()
+            "description": "Gold tree", "grams": "25", "purity": "91.6", "total_paid": "180000", "rate": "7200", "date": TODAY}).get_json()
         self.assertEqual(g["summary"]["pure_grams"], 22.9)
 
     def test_tenure_years_months_days(self):
@@ -235,7 +235,7 @@ class InvestmentTypesTest(unittest.TestCase):
         self.assertEqual(self.c.get(f"/api/investments/{oid}").get_json()["transactions"], 2)
         g = self.new(name="Gold", inv_type="gold")
         self.c.post(f"/api/investments/{g['account']['id']}/items", json={
-            "description": "coin", "grams": "1", "purity": "99.9", "total_paid": "7000", "date": TODAY,
+            "description": "coin", "grams": "1", "purity": "99.9", "total_paid": "7000", "rate": "7000", "date": TODAY,
             "paid_from_account_id": self.bank})
         self.assertEqual(self.c.delete(f"/api/investments/{oid}").status_code, 200)
         self.assertEqual(self.c.delete(f"/api/investments/{g['account']['id']}").status_code, 200)
@@ -286,7 +286,7 @@ class InvestmentTypesTest(unittest.TestCase):
         gid = g["account"]["id"]
         for paid in ("60000", "40000"):
             self.c.post(f"/api/investments/{gid}/items", json={"description": "coin", "grams": "8", "purity": "99.9",
-                                                               "total_paid": paid, "date": TODAY,
+                                                               "total_paid": paid, "rate": "6000", "date": TODAY,
                                                                "paid_from_account_id": self.bank})
         g = self.close(gid, date=TODAY, amount="110000", to_account_id=self.bank)
         self.assertEqual(sorted(i["sold_amount"] for i in g["summary"]["items"]), [44000, 66000])
@@ -316,7 +316,10 @@ class InvestmentTypesTest(unittest.TestCase):
         self.assertEqual(s["next_due"], date(y, (m - 1) % 12 + 1, 3).isoformat())
         ov = self.c.get("/api/investments").get_json()
         self.assertEqual(ov["items"][0]["next_due"], s["next_due"])
-        self.assertTrue(any(u["kind"] == "rd_due" for u in ov["upcoming"]))
+        # "Upcoming" looks one month ahead, so the next instalment is listed only once it's that close
+        from backend.services.investments import add_months
+        self.assertEqual(any(u["kind"] == "rd_due" for u in ov["upcoming"]),
+                         s["next_due"] <= add_months(date.today(), 1).isoformat())
         d = self.new(name="RD3", inv_type="rd", amount="1000", rate="6.7", start_date="2026-01-31", term_months=12)
         self.assertEqual(d["details"]["due_day"], 31)                         # default: the start date's day
         self.assertEqual(d["summary"]["next_due"], "2026-01-31")
@@ -335,6 +338,26 @@ class InvestmentTypesTest(unittest.TestCase):
         self.assertEqual(self.bank_balance(), -73500)
         e = self.c.get("/api/entries?month=").get_json()["items"][0]
         self.assertIn("Anjali", e["note"])
+        # the buy rate is needed, as on the bill
+        r = self.c.post(f"/api/investments/{gid}/items", json={"date": TODAY, "total_paid": "5000", "grams": "0.66",
+                                                               "paid_from_account_id": self.bank})
+        self.assertEqual((r.status_code, r.get_json().get("field")), (400, "rate"))
+        self.assertEqual(self.bank_balance(), -73500)                    # nothing was paid
+        # editing it: the payment's amount and date follow, so the bank stays right
+        r = self.c.put(f"/api/investments/{gid}/items/{it['id']}", json={
+            "date": TODAY, "total_paid": "74000", "rate": "7400", "grams": "10", "bill_name": "Anjali", "doc": "INV-2291"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        it2 = r.get_json()["summary"]["items"][0]
+        self.assertEqual((it2["total_paid"], it2["rate"], it2["grams"], it2["note"]), (74000, 7400, 10, None))
+        self.assertEqual(self.bank_balance(), -74000)
+        r = self.c.put(f"/api/investments/{gid}/items/{it['id']}", json={"date": TODAY, "total_paid": "74000", "grams": "10"})
+        self.assertEqual((r.status_code, r.get_json().get("field")), (400, "rate"))
+        # one with no payment behind it (already paid earlier) can be edited too
+        r = self.c.post(f"/api/investments/{gid}/items", json={"date": TODAY, "total_paid": "7000", "rate": "7000", "grams": "1"})
+        old = next(i for i in r.get_json()["summary"]["items"] if not i["entry_id"])
+        r = self.c.put(f"/api/investments/{gid}/items/{old['id']}", json={"date": TODAY, "total_paid": "7100", "rate": "7100", "grams": "1"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(self.bank_balance(), -74000)
 
 
     def test_gold_created_with_first_purchase(self):
@@ -469,12 +492,13 @@ class InvestmentTypesTest(unittest.TestCase):
         cid = c["account"]["id"]
         income = lambda: sum(x["amount"] for x in self.c.get("/api/entries?month=").get_json()["items"] if x["type"] == "income") \
             + sum(x.get("gain") or 0 for x in self.c.get("/api/entries?month=").get_json()["items"] if x["type"] == "redeem")
-        # kuri of 40,000 after paying 15,000: nothing is income yet, 25,000 is still to be paid in
+        # kuri of 40,000 after paying 15,000 (3 of 10): nothing is income yet; 7 instalments (about 35,000) are left
         r = self.c.post(f"/api/investments/{cid}/redeem", json={"amount": "40000", "principal_amount": "15000",
                                                                "date": TODAY, "to_account_id": self.bank})
         self.assertEqual(r.status_code, 201, r.get_json())
         s = self.c.get(f"/api/investments/{cid}").get_json()["summary"]
-        self.assertEqual((s["received"], s["paid_in"], s["to_pay"], s["closed"], s["realised_gain"]), (40000, 15000, 25000, False, 0))
+        self.assertEqual((s["received"], s["paid_in"], s["closed"], s["realised_gain"]), (40000, 15000, False, 0))
+        self.assertEqual((s["left_instalments"], s["to_pay"]), (7, 35000))
         self.assertEqual(income(), 0)
         # 6 more instalments (45,000 paid in all), then Close with nothing more coming: a loss of 5,000
         for _ in range(6):

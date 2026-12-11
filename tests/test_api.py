@@ -21,7 +21,10 @@ EMAIL, PASSWORD = "me@example.com", "Correct-horse-42"
 
 
 def login(client):
-    """Create the account and finish authenticator setup, leaving the client fully logged in."""
+    """Create the account and finish authenticator setup, leaving the client fully logged in.
+    These tests spend from accounts that start empty, so the "can't go below zero" check is off here;
+    tests/test_balance_checks.py turns it on and tests it."""
+    client.application.config["BALANCE_CHECKS"] = False
     r = client.post("/api/auth/register", json={"email": EMAIL, "password": PASSWORD, "confirm": PASSWORD})
     assert r.status_code == 201, r.get_json()
     secret = client.post("/api/auth/mfa/begin").get_json()["secret"]

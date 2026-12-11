@@ -44,7 +44,35 @@ const HELP = {
     <li>Tick <b>✓</b> when a payment is made.</li>
     <li><svg class="help-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-label="Note"><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M15 3v4h4"/><path d="M8.5 11.5h7M8.5 15h7M8.5 18.5h4"/></svg> adds a note for that month.</li>
     <li>Point at an item to rename or delete it.</li>
+    <li><b>+ Due date</b> under a payment adds a reminder in Dues &amp; Reminders.</li>
     <li>Amounts save as you leave each box.</li></ul>` },
+  local_data: { title: "Your data stays here", html: `<ul class="help-ul">
+    <li>The app runs only on this computer, and your data is one file here.</li>
+    <li>No cloud, no account with any company, no tracking.</li>
+    <li>Nothing is sent anywhere, except a password reset email if you set one up.</li></ul>` },
+  auth_code: { title: "Authenticator code", html: `<ul class="help-ul">
+    <li>Open your authenticator app (Google Authenticator, Microsoft Authenticator, Authy).</li>
+    <li>Type the 6-digit code shown for Kanakku Pusthakam.</li>
+    <li>It changes every 30 seconds.</li></ul>` },
+  lost_phone: { title: "Lost your phone?", html: `<ul class="help-ul">
+    <li>On this computer, stop the app.</li>
+    <li>In the Kanakku Pusthakam folder, run <code>python3 run.py --reset-mfa</code></li>
+    <li>Log in with your password and scan a new QR code.</li></ul>` },
+  create_login: { title: "Your login", html: `<ul class="help-ul">
+    <li>A password and a code from your phone's authenticator app protect your account book.</li>
+    <li>The email is only used to send you a password reset link.</li></ul>` },
+  setup_auth: { title: "Authenticator", html: `<ul class="help-ul">
+    <li>Every login asks for a 6-digit code from your phone, as well as your password.</li>
+    <li>So someone who knows your password still can't open the app.</li></ul>` },
+  forgot_pw: { title: "Forgot password", html: `<ul class="help-ul">
+    <li>We'll email you a link to set a new password.</li>
+    <li>You'll still need your authenticator code to log in.</li></ul>` },
+  dues_how: { title: "How reminders work", html: `<ul class="help-ul">
+    <li>RD, chit and gold scheme instalments, loan EMIs and card bills show up by themselves.</li>
+    <li>For anything else (school fee, internet, rent), use <b>+ Add</b> → <b>New reminder</b>, or <b>+ Due date</b> under its line in Monthly Budget.</li>
+    <li>A budget line can also be linked to an RD, loan or card: it then shows once, under your name.</li>
+    <li>Tick <b>✓ Mark paid</b> when you've paid. Instalments, EMIs and card bills tick themselves once the payment is recorded.</li>
+    <li>Only months added to Monthly Budget have budget reminders.</li></ul>` },
   loan_expense: { title: "What counts as expense", html: `<ul class="help-ul">
     <li><b>Card EMI:</b> the whole EMI is that month's expense.</li>
     <li><b>Personal loan:</b> only the interest is an expense. The principal repays money you already spent.</li></ul>` },

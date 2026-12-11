@@ -82,6 +82,10 @@ assert call("POST", "/api/auth/mfa/confirm", json={"code": totp.code_at(secret, 
 m = call("GET", "/api/masters").get_json()
 bank = next(a["id"] for a in m["accounts"] if a["kind"] == "bank")
 cat = next(x["id"] for x in m["categories"] if x["kind"] == "expense" and not x["is_system"])
+inc = next(x["id"] for x in m["categories"] if x["kind"] == "income" and not x["is_system"])
+r = call("POST", "/api/entries", json={"type": "income", "date": date.today().isoformat(), "amount": "1000",
+                                       "category_id": inc, "to_account_id": bank})      # money in first: a bank can't go below 0
+assert r.status_code in (200, 201), "add an income: " + r.get_data(as_text=True)[:200]
 r = call("POST", "/api/entries", json={"type": "expense", "date": date.today().isoformat(), "amount": "250",
                                        "category_id": cat, "from_account_id": bank})
 assert r.status_code in (200, 201), "add a transaction: " + r.get_data(as_text=True)[:200]

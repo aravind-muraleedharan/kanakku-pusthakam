@@ -1,4 +1,4 @@
-// Hash router: #/dashboard, #/accounts, #/entries, #/budget, #/investments, #/investment/3, #/add, #/edit/12, #/reports, #/settings
+// Hash router: #/dashboard, #/accounts, #/entries, #/budget, #/dues, #/investments, #/investment/3, #/add, #/edit/12, #/reports, #/settings
 // Every screen except forgot/reset password requires a full login (password + authenticator code).
 import { api } from "./api.js";
 import { $, $$, esc, goBack, notePageChange, toast } from "./util.js";
@@ -12,6 +12,7 @@ import * as investments from "./views/investments.js";
 import * as loans from "./views/loans.js";
 import * as moneyView from "./views/money.js";
 import * as budget from "./views/budget.js";
+import * as dues from "./views/dues.js";
 import * as reports from "./views/reports.js";
 import * as settings from "./views/settings.js";
 import * as setup from "./views/setup.js";
@@ -30,6 +31,7 @@ const routes = {
   loans: (p) => loans.render(p),
   loan: (p, id) => loans.renderLoan(p, id),
   budget: (p) => budget.render(p),
+  dues: (p) => dues.render(p),
   planner: (p) => budget.render(p),        // old address of the Monthly Budget
   reports: (p) => reports.render(p),
   settings: (p) => settings.render(p),
@@ -108,6 +110,8 @@ async function navigate(extra = {}) {
     view.innerHTML = `<div class="panel empty"><div class="big">⚠</div><p>${esc(err.message)}</p>
       <button class="btn" data-retry>Retry</button></div>`;
   }
+  // the red count beside Dues & Reminders follows whatever was just recorded (that page sets it itself)
+  if (name !== "dues") api.dues().then((d) => dues.setBadge(d.badge)).catch(() => {});
   // a page can ask to keep the place it scrolled to (Transactions: another page of the list)
   if (view.dataset.keepScroll) delete view.dataset.keepScroll;
   else window.scrollTo(0, 0);

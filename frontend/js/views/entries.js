@@ -8,6 +8,10 @@ import { donutChart } from "../charts.js";
 
 const PAGE = 50;   // rows per page
 
+// Searching reloads the list, which redraws the search box: remember what's being typed (and when),
+// so the new box keeps the cursor and anything typed while the list was loading.
+let typing = { q: null, at: 0 };
+
 export async function render(params) {
   const M = await masters();
   // default view: this month, unless another filter (e.g. account) was given
@@ -70,6 +74,7 @@ export async function render(params) {
 
   const go = (patch) => {
     const next = { ...f, ...patch };
+    if (!("q" in patch)) typing = { q: null, at: 0 };   // another filter: don't pull the cursor back to search
     if (!("page" in patch)) delete next.page;   // any filter change starts again at page 1
     Object.keys(next).forEach((k) => { if (next[k] === "" || next[k] == null) delete next[k]; });
     if (!next.month) next.month = "";   // explicit "all time"
@@ -106,7 +111,14 @@ export async function render(params) {
   $("#flt-cat")?.addEventListener("change", (e) => go({ category_id: e.target.value }));
   $("#flt-acc").addEventListener("change", (e) => go({ account_id: e.target.value }));
   let qTimer;
-  $("#flt-q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => go({ q: e.target.value }), 400); });
+  const search = (q) => { clearTimeout(qTimer); qTimer = setTimeout(() => go({ q }), 400); };
+  const qBox = $("#flt-q");
+  qBox.addEventListener("input", () => { typing = { q: qBox.value, at: Date.now() }; search(qBox.value); });
+  if (typing.q !== null && Date.now() - typing.at < 3000) {      // just came back from a search: carry on typing
+    if (qBox.value !== typing.q) { qBox.value = typing.q; search(typing.q); }
+    qBox.focus();
+    qBox.setSelectionRange(qBox.value.length, qBox.value.length);
+  } else typing = { q: null, at: 0 };
   $("#flt-clear")?.addEventListener("click", () => { location.hash = "#/entries"; });
 
   // Spending (or income) by category for the month shown; a Spent | Earned switch picks which.

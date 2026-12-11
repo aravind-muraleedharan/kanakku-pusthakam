@@ -394,7 +394,6 @@ def summary(acc, d=None, today=None):
             added, _, _, received = _money_in_out(acc, flows)
             s["closed"] = not acc["active"]
             s["paid_in"], s["received"] = to_rupees(added), to_rupees(received)
-            s["to_pay"] = to_rupees(max(0, received - added)) if acc["active"] else 0
             s["kuri"] = next(({"id": f["id"], "date": f["date"], "amount": to_rupees(f["amount"])} for f in flows
                               if f["type"] == "redeem" and f["from_account_id"] == acc["id"]), None)
         if t == "chitty" and d["term_months"] and d["amount"] and d["start_date"]:
@@ -402,6 +401,10 @@ def summary(acc, d=None, today=None):
             s.update(_scheme_progress(d, deposits, today, closed=not acc["active"] or s["closed"]))
             s["deposits"] = [{"id": f["id"], "date": f["date"], "amount": to_rupees(f["amount"]),
                               "from_account": f["from_account"], "payment_mode": f["payment_mode"], "note": f["note"]} for f in reversed(deposits)]
+            # after the kuri: the instalments still to come (about, as each month's dividend changes it)
+            if s["kuri"] and acc["active"] and not s["closed"]:
+                s["left_instalments"] = max(0, s["term_months"] - s["paid_instalments"])
+                s["to_pay"] = to_rupees(s["left_instalments"] * d["amount"])
     if t not in ("share", "other", "chitty"):          # estimates: whole rupees
         for k in ("value", "gain", "maturity_amount"):
             if isinstance(s.get(k), (int, float)):
@@ -443,6 +446,15 @@ def _first_date(acc, d):
     return min(dates) if dates else None
 
 
+def _paid_in(acc):
+    """Everything put into it over its life (paise): the opening balance, payments into it, and gold / silver
+    bought before using the app. Shown for closed investments, whose "invested" is 0 once the money is back."""
+    pays = one("SELECT COALESCE(SUM(amount), 0) AS t FROM entries WHERE type = 'invest' AND to_account_id = ?", (acc["id"],))["t"]
+    earlier = one("SELECT COALESCE(SUM(total_paid), 0) AS t FROM metal_items WHERE account_id = ? AND entry_id IS NULL",
+                  (acc["id"],))["t"]
+    return acc["opening_balance"] + pays + earlier
+
+
 def overview(today=None):
     today = today or date.today()
     accs = rows("""SELECT a.*, COALESCE(d.inv_type, 'other') AS inv_type FROM accounts a
@@ -468,6 +480,10 @@ def overview(today=None):
                                  and s.get("term_months") and s.get("paid_instalments", 0) >= s["term_months"])}
         if d["inv_type"] == "share":
             item["gain_pct"] = s.get("gain_pct")
+        if item["closed"]:                       # closed: what went in, what came back, and when
+            item["paid_in"] = to_rupees(_paid_in(a))
+            item["received"] = to_rupees(d["closed_amount"]) if d["closed_amount"] is not None else None
+            item["closed_on"] = d["closed_on"]
         items.append(item)
         if not item["closed"]:
             t = by_type.setdefault(ty["id"], {"type": ty["id"], "label": ty["name"], "color": ty["color"],
@@ -1099,6 +1115,14 @@ def _metal_acc(account_id):
     return acc
 
 
+def _buy_rate(p):
+    """The buy rate per gram, as on the bill: always needed (taxes make amount / weight a different figure)."""
+    rate = _paise(p.get("rate"), "rate")
+    if not rate:
+        raise ApiError("Enter the buy rate per gram", field="rate")
+    return rate
+
+
 def add_item(account_id, p):
     """One purchase: date, amount paid, buy rate, weight; bill name, payment method, document, note.
     Purity: built-in gold coins / silver bars are 999 (99.9%); other gold types can say 22K etc."""
@@ -1118,7 +1142,7 @@ def add_item(account_id, p):
     if making > total:
         raise ApiError("Premium can't be more than the total paid", field="making_charges")
     d = _date_or_none(p.get("date"), "date") or date.today().isoformat()
-    rate = _paise(p.get("rate"), "rate")
+    rate = _buy_rate(p)
     text = lambda k, n: (str(p.get(k) or "").strip()[:n] or None)
     desc = text("description", 100) or f"{grams:g} g"
     entry_id = None
@@ -1155,7 +1179,8 @@ def weigh_payment(account_id, entry_id, p):
         assert 1 <= purity <= 100
     except (TypeError, ValueError, AssertionError):
         raise ApiError("Purity must be a percent, e.g. 99.9", field="purity")
-    rate = _paise(p.get("rate"), "rate")
+    # a correction that leaves the rate out keeps the one already recorded; otherwise it's needed
+    rate = item["rate"] if "rate" not in p and item and item["rate"] else _buy_rate(p)
     conn = get_db()
     if item:
         desc = f"{grams:g} g" if item["description"] == f"{item['grams']:g} g" else item["description"]   # keep a name you gave it
@@ -1166,6 +1191,48 @@ def weigh_payment(account_id, entry_id, p):
                         rate, entry_id, note) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
                      (acc["id"], e["date"], f"{grams:g} g", grams, purity, e["amount"], rate, entry_id, e["note"]))
     conn.commit()
+    return get(account_id)
+
+
+def update_item(account_id, item_id, p):
+    """Edit a purchase / instalment. If it has a payment, the payment's amount and date follow (so balances stay
+    right); which account paid it is changed on the payment itself, in Transactions."""
+    acc = _metal_acc(account_id)
+    item = one("SELECT * FROM metal_items WHERE id = ? AND account_id = ?", (item_id, account_id))
+    if not item:
+        raise ApiError("Item not found", status=404)
+    try:
+        grams = float(p.get("grams"))
+        assert 0 < grams < 1e7
+    except (TypeError, ValueError, AssertionError):
+        raise ApiError("Enter the weight in grams", field="grams")
+    try:
+        purity = float(p.get("purity") or item["purity"] or 99.9)
+        assert 1 <= purity <= 100
+    except (TypeError, ValueError, AssertionError):
+        raise ApiError("Purity must be a percent, e.g. 99.9", field="purity")
+    total = _paise(p.get("total_paid"), "total_paid", required=True)
+    if not total:
+        raise ApiError("Enter the amount paid", field="total_paid")
+    making = item["making_charges"] or 0
+    if making > total:
+        raise ApiError("Premium can't be more than the total paid", field="total_paid")
+    d = _date_or_none(p.get("date"), "date") or item["date"]
+    rate = _buy_rate(p)
+    text = lambda k, n: (str(p.get(k) or "").strip()[:n] or None)
+    desc = item["description"]
+    if desc == f"{item['grams']:g} g":                    # an automatic name follows the weight
+        desc = f"{grams:g} g"
+    if item["entry_id"]:
+        e = one("SELECT * FROM entries WHERE id = ?", (item["entry_id"],))
+        entries_svc.update(e["id"], {"type": "invest", "date": d, "amount": str(to_rupees(total)),
+                                     "from_account_id": e["from_account_id"], "to_account_id": acc["id"],
+                                     "payment_mode_id": e["payment_mode_id"], "payment_mode_other": e["payment_mode_other"],
+                                     "note": e["note"]})
+    get_db().execute("""UPDATE metal_items SET date = ?, grams = ?, purity = ?, rate = ?, total_paid = ?, description = ?,
+                        bill_name = ?, doc = ?, note = ? WHERE id = ?""",
+                     (d, grams, purity, rate, total, desc, text("bill_name", 80), text("doc", 200), text("note", 300), item_id))
+    get_db().commit()
     return get(account_id)
 
 

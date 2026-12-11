@@ -10,6 +10,8 @@ Entry types (see docs/DESIGN.md):
 import re
 from datetime import date as _date
 
+from flask import current_app
+
 from ..db import get_db, one, rows
 from ..errors import ApiError
 from ..money import to_paise, to_rupees
@@ -186,13 +188,86 @@ COLUMNS = ("date", "type", "amount", "category_id", "from_account_id", "to_accou
            "payment_mode_id", "payment_mode_other", "principal_amount", "note")
 
 
+# ---------------------------------------------------------------- balances can't go below zero
+# Bank, cash and wallet balances can't go below zero, and a card can't go over its credit limit (an overpaid card,
+# below zero, is fine). Checked on every day from the entry onwards, so entries made out of order still work; and only
+# a change that makes a day worse is refused, so an old gap in your data doesn't block unrelated edits.
+NO_OVERDRAFT = ("bank", "cash", "wallet")
+_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _inr(paise):
+    """₹1,23,456 (Indian grouping)."""
+    neg, r = paise < 0, round(abs(paise) / 100)
+    s = str(r)
+    if len(s) > 3:
+        head, tail = s[:-3], s[-3:]
+        head = ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1])
+        s = f"{head},{tail}"
+    return f"{'−' if neg else ''}₹{s}"
+
+
+def _day(iso):
+    return f"{int(iso[8:10])} {_MON[int(iso[5:7]) - 1]} {iso[:4]}"
+
+
+def _series(acc_id):
+    """The account and its balance (paise) at the end of each day it moved: {date: balance}."""
+    a = one("SELECT id, name, kind, opening_balance, opening_date, credit_limit FROM accounts WHERE id = ?", (acc_id,))
+    if not a:
+        return None, {}
+    moves = rows("""SELECT date, SUM(CASE WHEN to_account_id = :a THEN amount ELSE 0 END)
+                                 - SUM(CASE WHEN from_account_id = :a THEN amount ELSE 0 END) AS net
+                    FROM entries WHERE (to_account_id = :a OR from_account_id = :a)
+                      AND (:od IS NULL OR date >= :od) GROUP BY date ORDER BY date""",
+                 {"a": acc_id, "od": a["opening_date"]})
+    bal, out = a["opening_balance"] or 0, {}
+    for m in moves:
+        bal += m["net"]
+        out[m["date"]] = bal
+    return a, out
+
+
+def _snapshot(*ids):
+    return {i: _series(i)[1] for i in {x for x in ids if x}}
+
+
+def _guard(before):
+    """After a change (not yet committed): refuse it if it takes an account below zero, or a card past its limit,
+    on any day where it wasn't already that bad."""
+    if not current_app.config.get("BALANCE_CHECKS", True):      # older tests spend from empty accounts on purpose
+        return
+    for acc_id, old in before.items():
+        a, new = _series(acc_id)
+        if not a:
+            continue
+        if a["kind"] in NO_OVERDRAFT:
+            limit = 0
+        elif a["kind"] == "credit_card" and a["credit_limit"]:
+            limit = -a["credit_limit"]                  # a card's balance is minus what's owed
+        else:
+            continue
+        o = n = a["opening_balance"] or 0
+        for d in sorted(set(old) | set(new)):
+            o, n = old.get(d, o), new.get(d, n)
+            if n < limit and n < o:
+                get_db().rollback()
+                if a["kind"] == "credit_card":
+                    raise ApiError(f"{a['name']} would be {_inr(limit - n)} over its {_inr(-limit)} credit limit on {_day(d)}. "
+                                   "Pay the card first, or use another account.", field="amount")
+                raise ApiError(f"{a['name']} would go below zero on {_day(d)} ({_inr(n)}). "
+                               "Enter the money coming into it first, or use another account.", field="amount")
+
+
 def create(payload):
     clean = validate(payload)
+    before = _snapshot(clean["from_account_id"], clean["to_account_id"])
     conn = get_db()
     cur = conn.execute(
         f"INSERT INTO entries ({', '.join(COLUMNS)}) VALUES ({', '.join('?' for _ in COLUMNS)})",
         [clean[c] for c in COLUMNS],
     )
+    _guard(before)
     conn.commit()
     return get(cur.lastrowid)
 
@@ -218,6 +293,7 @@ def update(entry_id, payload):
                              or clean["from_account_id"] != old["from_account_id"] and sold):
         raise ApiError("This payment belongs to a gold / silver record, so its type and investment can't change. "
                        "Delete it and add it again instead.")
+    before = _snapshot(old["from_account_id"], old["to_account_id"], clean["from_account_id"], clean["to_account_id"])
     conn = get_db()
     conn.execute(
         f"UPDATE entries SET {', '.join(c + ' = ?' for c in COLUMNS)}, "
@@ -231,6 +307,7 @@ def update(entry_id, payload):
         conn.execute("UPDATE metal_items SET total_paid = ?, date = ? WHERE id = ?", (clean["amount"], clean["date"], bought["id"]))
     if len(sold) == 1:
         conn.execute("UPDATE metal_items SET sold_amount = ?, sold_date = ? WHERE id = ?", (clean["amount"], clean["date"], sold[0]["id"]))
+    _guard(before)
     conn.commit()
     return get(entry_id)
 
@@ -250,6 +327,7 @@ def delete(entry_id):
     bought, sold = _gold_links(entry_id)
     if bought and bought["sold_date"]:
         raise ApiError("The gold / silver bought with this payment has been sold. Delete that sale first.")
+    before = _snapshot(entry["from_account_id"], entry["to_account_id"])
     conn = get_db()
     conn.execute("DELETE FROM share_dividends WHERE entry_id = ?", (entry_id,))   # a dividend goes with its Income
     if bought:                                           # the purchase goes with its payment
@@ -258,6 +336,7 @@ def delete(entry_id):
         conn.execute("UPDATE metal_items SET sold_date = NULL, sold_amount = NULL, sold_entry_id = NULL, sold_on_close = 0 "
                      "WHERE sold_entry_id = ?", (entry_id,))
     conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
+    _guard(before)
     conn.commit()
 
 

@@ -17,6 +17,17 @@ def _month_start(d, back):
 
 
 def seed_demo(app):
+    """Fill the demo database. The data is made up at random, so the "can't go below zero" check is off
+    while it's written (and back on for whoever tries the demo)."""
+    checks = app.config.get("BALANCE_CHECKS", True)
+    app.config["BALANCE_CHECKS"] = False
+    try:
+        return _seed(app)
+    finally:
+        app.config["BALANCE_CHECKS"] = checks
+
+
+def _seed(app):
     with app.app_context():
         if one("SELECT COUNT(*) AS n FROM entries")["n"]:
             return False                                    # already has data

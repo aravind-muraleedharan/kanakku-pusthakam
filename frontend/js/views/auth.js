@@ -2,10 +2,14 @@
 import { api } from "../api.js";
 import { qrSvg } from "../vendor/qrcode.js";
 import { $, esc, toast } from "../util.js";
+import { info } from "../help.js";
 
 const view = () => $("#view");
 
-function shell(title, sub, body) {
+const SHIELD = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>`;
+
+/** A login screen: the title (with its ⓘ, where the longer explanation lives), the form, and links in a strip at the foot of the card. */
+function shell(title, help, body, links = "") {
   view().innerHTML = `
     <div class="auth-wrap">
       <div class="auth-brand">
@@ -13,11 +17,11 @@ function shell(title, sub, body) {
         <span class="brand-name">Kanakku Pusthakam<small>Personal account book</small></span>
       </div>
       <div class="panel auth-card">
-        <h1>${title}</h1>
-        ${sub ? `<p class="muted small auth-sub">${sub}</p>` : ""}
+        <h1>${title}${help ? info(help) : ""}</h1>
         ${body}
+        ${links ? `<div class="auth-band">${links}</div>` : ""}
       </div>
-      <p class="faint small auth-foot">Runs only on this computer | your data never leaves it</p>
+      <p class="auth-foot">${SHIELD}Your data stays on this computer${info("local_data")}</p>
     </div>`;
 }
 
@@ -71,7 +75,7 @@ const pwHint = `<div class="hint">At least 10 characters, with letters and numbe
 // ---------------------------------------------------------------- first run
 
 export function renderRegister(done) {
-  shell("Create your login", "Protect your account book with a password and your phone's authenticator app.", `
+  shell("Create login", "create_login", `
     <form id="f" class="stack" novalidate>
       ${field("email", "Email", "email", 'autocomplete="email" required')}
       <div class="hint" style="margin-top:-8px">Used to send you a password reset link.</div>
@@ -130,7 +134,7 @@ function showSetup({ secret, uri }, done, fromSettings) {
       <div class="sub small muted">Your old phone's code stops working once you confirm.</div></div></div>
       <div class="panel auth-card" style="margin:0">${body}</div>`;
   } else {
-    shell("Set up your authenticator", "Every login will ask for a 6-digit code from your phone.", body);
+    shell("Set up authenticator", "setup_auth", body);
   }
   $("#a-code").focus();
   onSubmit($("#f"), async (d) => { await api.mfaConfirm(d.code); done(); });
@@ -146,8 +150,7 @@ export function renderLogin(done, { message } = {}) {
       ${field("password", "Password", "password", 'autocomplete="current-password" required')}
       ${errBox}
       <button type="submit" class="btn btn-primary btn-block">Continue</button>
-      <a class="small center-link" href="#/forgot">Forgot password?</a>
-    </form>`);
+    </form>`, `<a href="#/forgot">Forgot password?</a>`);
   $("#a-email").focus();
   onSubmit($("#f"), async (d) => {
     const s = await api.login(d);
@@ -157,18 +160,12 @@ export function renderLogin(done, { message } = {}) {
 }
 
 export function renderCode(done) {
-  shell("Enter your code", "Open your authenticator app and type the 6-digit code for Kanakku Pusthakam.", `
+  shell("Two-factor authentication", "auth_code", `
     <form id="f" class="stack" novalidate>
       ${codeField()}
       ${errBox}
       <button type="submit" class="btn btn-primary btn-block">Log in</button>
-      <a class="small center-link" href="#/login" id="back">← Use a different account</a>
-    </form>
-    <details class="small muted" style="margin-top:14px">
-      <summary>Lost your phone?</summary>
-      <p>On this computer, stop the app and run <code>python3 run.py --reset-mfa</code> in the app's folder.
-      You'll log in with your password and scan a new QR code.</p>
-    </details>`);
+    </form>`, `<a href="#/login" id="back">← Different account</a><span class="auth-band-r">Lost your phone?${info("lost_phone")}</span>`);
   const input = $("#a-code");
   input.focus();
   input.addEventListener("input", () => {
@@ -182,7 +179,7 @@ export function renderCode(done) {
 
 export async function renderForgot() {
   const st = await api.authStatus().catch(() => ({}));
-  shell("Forgot password", "We'll email you a link to set a new password. You'll still need your authenticator code to log in.", `
+  shell("Forgot password", "forgot_pw", `
     ${st.email_configured === false ? `<p class="callout small"><strong>Email isn't set up in this app yet.</strong>
       Reset from the terminal instead: stop the app, then in the app's folder run
       <code>python3 run.py --reset-password</code></p>` : ""}
@@ -190,9 +187,8 @@ export async function renderForgot() {
       ${field("email", "Your email", "email", 'autocomplete="email" required')}
       ${errBox}
       <button type="submit" class="btn btn-primary btn-block">Send reset link</button>
-      <a class="small center-link" href="#/login">← Back to log in</a>
     </form>
-    <div id="sent" class="hidden"></div>`);
+    <div id="sent" class="hidden"></div>`, `<a href="#/login">← Back to log in</a>`);
   $("#a-email").focus();
   onSubmit($("#f"), async (d) => {
     const r = await api.forgot(d.email);
@@ -213,7 +209,7 @@ export async function renderReset(token, done) {
       <a class="btn btn-primary btn-block" href="#/forgot">Send a new link</a>`);
     return;
   }
-  shell("Set a new password", "", `
+  shell("New password", "", `
     <form id="f" class="stack" novalidate>
       ${field("password", "New password", "password", 'autocomplete="new-password" required')}
       ${pwHint}

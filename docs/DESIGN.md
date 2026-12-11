@@ -39,6 +39,13 @@ Each account has a starting balance **as on a date** (Settings → Starting bala
 bank/cash = balance, credit card = amount owed, investment = principal invested so far.
 Only entries dated on or after that date move the account's balance; earlier entries still count in income/expense reports.
 
+### No overdrawing
+A bank, cash or wallet balance can't go below ₹0, and a credit card can't go over its credit limit (a card paid more
+than it owed, below zero, is fine). Every add, edit and delete of a transaction is checked against the balance at the end
+of each day from that entry onwards, so things entered out of order still work. Only a change that makes some day worse
+is refused, so an old gap in the data doesn't block unrelated edits. The message names the account, the day and the
+amount. (Tests that spend from empty accounts, and the made-up demo data, switch it off with `BALANCE_CHECKS = False`.)
+
 ### Accounts (was Money Manager)
 Where your everyday money is: Bank Accounts (bank, savings/current/salary), Credit Cards (issuer, optional limit, bill
 day and due day → limit used, next due date, and the card EMIs running on it, linked to Loans & EMIs) and Cash.
@@ -76,7 +83,12 @@ RD instalments are due on `investment_details.due_day` (migration 011; default t
 is the month of the next unpaid instalment; it shows on the RD, in the list and under Coming up.
 Gold coin / silver bar purchases record date, amount paid, buy rate (₹/g), weight, bill name, the account paid from and a
 transaction document reference (`metal_items.bill_name`, `doc`); built-in coins / bars are 999 purity, other gold-like
-types choose 24K / 22K / 18K.
+types choose 24K / 22K / 18K. Amount, buy rate and weight are all required, as on the bill (taxes make amount ÷ weight
+differ from the rate). A purchase / instalment can be edited on its page; if it has a payment, that payment's amount and
+date follow.
+
+Pop-up forms check every field marked * before saving (a "Choose…" placeholder counts as empty; a real choice with no
+value, like "Already paid earlier", doesn't).
 
 **Chit Fund** is set up like an RD without interest: monthly instalment, due day, start, months, instalments already paid
 and (optionally) the real amount paid so far (dividends lower some instalments). Each payment is an invest entry; the
@@ -144,6 +156,21 @@ the difference. "Copy <previous month>" copies amounts and notes (ticks start em
 every month.
 On phones one month is shown at a time (tabs).
 
+### Dues & Reminders
+One page (`#/dues`, migration 026) for everything to pay this month, with a count on the menu's bell (overdue + due within
+a week) and a one-line note on the dashboard when something is overdue or due within a week. Tiles: Due in <month>,
+Paid so far, Left to pay, Overdue; then lists Overdue / This week / Later (paid ones are only counted: they are in
+Transactions). Two sources:
+- things with a schedule: RD / gold scheme / chit instalments (paid = an investment payment that month), loan EMIs
+  (not card EMIs: those are in the card bill) and credit card bills (the card's outstanding on its statement day, less
+  payments made to it since; due on its due day). These tick themselves.
+- Monthly Budget expense lines with a **Due on** day (✎ on the line), for the months in the plan; ticked by hand
+  (here or in the budget). Nothing is matched against transactions.
+"+ Add reminder" on the page creates (or updates, same name) that budget line: the amount goes in this month, or in every
+month of the plan ("Every month"; months that already have an amount keep it); this month joins the plan if needed.
+A budget line can instead be linked to an RD / chit / loan / card ("Pays for"): it's then shown once, with the budget's
+name and amount, and its ✓ follows that payment (it can't be ticked by hand).
+
 ### Help (ⓘ)
 Short explanations of terms sit behind small ⓘ buttons (transaction types, principal, payment mode, budget done and
 sufficient, close vs delete, current value, CNC/MTF/intraday, prepayment mode, interest-only expense, card
@@ -160,7 +187,7 @@ plus "Others".
 | entries | date, type, amount, category_id, from_account_id, to_account_id, payment_mode_id, principal_amount, note, created_at, updated_at |
 | investment_details | account_id, type_id, inv_type (calculation), institution, held_at_account_id, amount, rate, start_date, term_months, term_days, maturity_date, payout, goal_pct, goal_profit, goal_date, current_value, current_value_date, extra (JSON), notes |
 | investment_types (009) | name, works_like, builtin (code of the 8 built-in types), fields (JSON), active, sort_order |
-| budget_items / budget_entries / budget_months | Monthly Budget: your own items; amount, note and done per month; the months in the plan |
+| budget_items / budget_entries / budget_months | Monthly Budget: your own items (an expense can carry a due day or a link); amount, note and done per month; the months in the plan |
 | share_actions / share_dividends | trading journal and dividends per share account |
 | metal_items | gold coins / silver bars, each with its purchase-day rate (migration 008; metal_rates dropped) |
 | loans / loan_events | loan terms (rate worked out) and every EMI, prepayment, closure with its entry ids (migration 006 also adds account kind `loan`) |
@@ -189,6 +216,8 @@ Master data is never hard-deleted once used; it is deactivated so history stays 
 | `POST /api/investments/<id>/items`, `POST …/items/<iid>/sell`, `DELETE …/items/<iid>` | gold / silver items |
 | `GET/POST /api/loans`, `GET/PUT/DELETE /api/loans/<id>` | loans overview (this month's EMIs) / one loan with its schedule |
 | `POST /api/loans/<id>/emi · prepay · close · undo` | pay the next EMI, prepay (mode tenure/emi), foreclose, undo the latest |
+| `GET /api/dues` | Dues & Reminders: this month's dues, totals and the menu count |
+| `POST /api/dues/reminders` | "+ Add reminder": name, amount, due_day, repeats every / once; saved as a budget line |
 | `GET /api/system/info · backups`, `POST /api/system/backups`, `GET /api/system/export.csv` | info, backups, CSV export |
 
 ## Security

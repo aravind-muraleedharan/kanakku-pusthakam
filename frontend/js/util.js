@@ -121,7 +121,7 @@ export function toast(msg, isError = false) {
 }
 
 export function options(list, selected, { placeholder, valueKey = "id", labelKey = "name" } = {}) {
-  const head = placeholder !== undefined ? `<option value="">${esc(placeholder)}</option>` : "";
+  const head = placeholder !== undefined ? `<option value="" data-ph>${esc(placeholder)}</option>` : "";
   return head + list.map((o) =>
     `<option value="${esc(o[valueKey])}" ${String(o[valueKey]) === String(selected ?? "") ? "selected" : ""}>${esc(o[labelKey])}</option>`
   ).join("");
@@ -150,8 +150,32 @@ export function modal({ title, body, submitLabel = "Save", onSubmit, wide = fals
     document.addEventListener("keydown", onKey);
     $$("[data-cancel]", root).forEach((b) => { b.onclick = () => close(null); });
     $(".modal-back", root).addEventListener("mousedown", (e) => { if (e.target.classList.contains("modal-back")) close(null); });
+    // a field marked * must be filled in: say which one here, before anything is saved
+    const clearMissing = (f) => { f.classList.remove("has-error"); $(".req-err", f)?.remove(); };
+    form.addEventListener("input", (e) => { const f = e.target.closest(".field.has-error"); if (f) clearMissing(f); });
+    form.addEventListener("change", (e) => { const f = e.target.closest(".field.has-error"); if (f) clearMissing(f); });
     form.onsubmit = async (e) => {
       e.preventDefault();
+      $$(".field.has-error", form).forEach(clearMissing);
+      // required: a field whose label has the * (or a control marked required); filled if any of its boxes is
+      const controls = (f) => $$("input, select, textarea", f).filter((el) => !el.disabled && el.type !== "hidden" && el.type !== "checkbox");
+      const fields = $$(".field", form).filter((f) => f.offsetParent !== null && !f.querySelector(".field")
+        && ($(":scope > label.req", f) || controls(f).some((el) => el.required)));
+      // a choice like "Already paid earlier" has no value but is an answer; only a "Choose…" placeholder is empty
+      const filled = (el) => el.tagName === "SELECT"
+        ? el.value !== "" || !(el.selectedOptions[0]?.hasAttribute("data-ph") || /^choose/i.test(el.selectedOptions[0]?.textContent || ""))
+        : String(el.value).trim() !== "";
+      const missing = fields.filter((f) => controls(f).length && !controls(f).some(filled));
+      if (missing.length) {
+        missing.forEach((f) => {
+          const name = ($(":scope > label", f)?.textContent || "").replace(/\s*\(.*?\)\s*$/, "").trim().toLowerCase();
+          f.classList.add("has-error");
+          const own = controls(f)[0].dataset.msg;                 // a field can say it better itself
+          f.insertAdjacentHTML("beforeend", `<div class="err req-err">${own ? esc(own) : controls(f)[0].tagName === "SELECT" ? "Choose one" : `Enter the ${esc(name || "value")}`}</div>`);
+        });
+        controls(missing[0])[0].focus();
+        return;
+      }
       const values = Object.fromEntries(new FormData(form).entries());
       try {
         const result = onSubmit ? await onSubmit(values) : values;

@@ -2,12 +2,13 @@
 import { api } from "../api.js";
 import { donutChart } from "../charts.js";
 import { typeColor } from "./investments.js";
+import { dashboardLine } from "./dues.js";
 import { info } from "../help.js";
 import { $, bindMonthPicker, dateLabel, esc, money, monthLabel, monthPicker, shiftMonth, store, thisMonth } from "../util.js";
 
 export async function render(params) {
   const month = /^\d{4}-\d{2}$/.test(params.month || "") ? params.month : thisMonth();
-  const [d, inv] = await Promise.all([api.dashboard(month), api.investments().catch(() => null)]);
+  const [d, inv, due] = await Promise.all([api.dashboard(month), api.investments().catch(() => null), api.dues().catch(() => null)]);
   if (d.setup_needed && !store.get("setupSkipped", false) && !params.month) {
     location.hash = "#/setup";   // first run: ask for starting balances
     return;
@@ -33,6 +34,7 @@ export async function render(params) {
     ${d.setup_needed ? `<div class="callout setup-banner" style="margin-bottom:16px">
       <strong>Set your starting balances</strong> — enter what each bank account, cash, credit card and investment stands at today,
       so the balances below are right. <a href="#/setup">Set them now →</a></div>` : ""}
+    ${dashboardLine(due)}
     ${moneyInHand(d)}
     <section class="dash-env">
     <div class="dash-section dash-month-row">

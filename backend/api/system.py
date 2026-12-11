@@ -15,7 +15,7 @@ from ..services import entries as entries_svc
 
 bp = Blueprint("system", __name__)
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 
 @bp.get("/system/info")

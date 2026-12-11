@@ -51,9 +51,10 @@ export async function render() {
     </div>
 
     <section class="panel" style="margin-top:16px" id="inv-detail"></section>
-    ${closed.length ? `<details class="panel" style="margin-top:16px">
+    ${closed.length ? `<details class="panel" style="margin-top:16px" id="closed-box" ${closedView.open ? "open" : ""}>
       <summary class="panel-pad" style="cursor:pointer"><b>Closed</b> <span class="faint small">| ${closed.length}</span></summary>
-      <div style="padding-bottom:6px">${table(closed)}</div></details>` : ""}`;
+      ${closedBar(closed)}
+      <div style="padding-bottom:6px" id="closed-list"></div></details>` : ""}`;
 
   donutChart($("#inv-donut"), d.by_type.map((x) => ({
     label: x.label, value: x.value, color: typeColor(x.color),
@@ -86,11 +87,7 @@ export async function render() {
     if (scroll && sel) box.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   showDetail(shown);
-  $$("details .inv-grp-head").forEach((h) => h.addEventListener("click", () => {
-    const isOpen = h.getAttribute("aria-expanded") !== "false";
-    h.setAttribute("aria-expanded", String(!isOpen));
-    h.parentElement.classList.toggle("collapsed", isOpen);
-  }));
+  if (closed.length) bindClosed(closed);
   $("#new-inv").addEventListener("click", async () => {
     const created = await investmentForm();
     if (created) location.hash = `#/investment/${created.account.id}`;
@@ -140,8 +137,86 @@ document.addEventListener("click", (e) => {
   b.textContent = all ? "Show less" : `Show ${b.dataset.more} more`;
 });
 
+// ------------------------------------------------------------------ the Closed list: filter by type, financial year, name
+
+const cf = { type: "", fy: "", q: "" };             // kept while you move around the app
+// coming back from a closed investment's page: Closed stays open, at the one you opened
+const closedView = { open: false, last: null };
+/** The Indian financial year (April-March) a date falls in: "2025-26". */
+const fyOf = (iso) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7); const s = m >= 4 ? y : y - 1; return `${s}-${String(s + 1).slice(2)}`; };
+
+function closedBar(closed) {
+  const types = {};
+  closed.forEach((i) => { (types[i.type] ||= { label: i.type_label, n: 0 }).n++; });
+  const fys = [...new Set(closed.filter((i) => i.closed_on).map((i) => fyOf(i.closed_on)))].sort().reverse();
+  const nowFy = fyOf(todayISO());
+  if (cf.type && !types[cf.type]) cf.type = "";
+  if (cf.fy && !fys.includes(cf.fy)) cf.fy = "";
+  return `<div class="cl-bar">
+    <div class="seg cl-types" role="radiogroup" aria-label="Type">
+      <button type="button" data-cl-type="" class="${cf.type ? "" : "on"}">All <span>${closed.length}</span></button>
+      ${Object.entries(types).map(([t, v]) => `<button type="button" data-cl-type="${esc(t)}" class="${cf.type === t ? "on" : ""}">${esc(v.label)} <span>${v.n}</span></button>`).join("")}
+    </div>
+    <select id="cl-fy" aria-label="Closed in">
+      <option value="">Closed in: any time</option>
+      ${fys.map((f) => `<option value="${f}" ${cf.fy === f ? "selected" : ""}>FY ${f}${f === nowFy ? " (this year)" : ""}</option>`).join("")}
+    </select>
+    <input id="cl-q" class="cl-search" placeholder="Search name or bank" value="${esc(cf.q)}" autocomplete="off">
+  </div>`;
+}
+
+function bindClosed(closed) {
+  const draw = () => {
+    const q = cf.q.trim().toLowerCase();
+    const list = closed.filter((i) => (!cf.type || String(i.type) === cf.type)
+      && (!cf.fy || (i.closed_on && fyOf(i.closed_on) === cf.fy))
+      && (!q || `${i.name} ${i.institution || ""}`.toLowerCase().includes(q)));
+    $("#closed-list").innerHTML = list.length ? table(list, null, false, true)
+      : `<div class="empty small faint" style="padding:22px">No closed investments match.</div>`;
+    $$("#closed-list .inv-grp-head").forEach((h) => h.addEventListener("click", () => {
+      const isOpen = h.getAttribute("aria-expanded") !== "false";
+      h.setAttribute("aria-expanded", String(!isOpen));
+      h.parentElement.classList.toggle("collapsed", isOpen);
+    }));
+  };
+  $$("[data-cl-type]").forEach((b) => b.addEventListener("click", () => {
+    cf.type = b.dataset.clType;
+    $$("[data-cl-type]").forEach((x) => x.classList.toggle("on", x === b));
+    draw();
+  }));
+  $("#cl-fy").addEventListener("change", (e) => { cf.fy = e.target.value; draw(); });
+  $("#cl-q").addEventListener("input", (e) => { cf.q = e.target.value; draw(); });
+  draw();
+  const box = $("#closed-box");
+  box.addEventListener("toggle", () => { closedView.open = box.open; });
+  $("#closed-list").addEventListener("click", (e) => {
+    const a = e.target.closest("a.inv-row");
+    if (a) closedView.last = a.getAttribute("href");
+  });
+  // back from that investment: bring it into view (after the page has finished scrolling to the top)
+  if (closedView.open && closedView.last) {
+    const row = $(`#closed-list a.inv-row[href="${closedView.last}"]`);
+    if (row) requestAnimationFrame(() => row.scrollIntoView({ block: "center" }));
+    closedView.last = null;                            // only on the way back, not on every visit
+  }
+}
+
+/** How long it was held: "11 mo", "1 yr 11 mo", "4 yrs". */
+function heldFor(from, to) {
+  if (!from || !to || to < from) return "";
+  const a = new Date(from), b = new Date(to);
+  let mo = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
+  if (b.getDate() < a.getDate()) mo--;
+  if (mo < 1) return "under a month";
+  const y = Math.floor(mo / 12), m = mo % 12;
+  return [y && `${y} ${y > 1 ? "yrs" : "yr"}`, m && `${m} mo`].filter(Boolean).join(" ");
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monYear = (iso) => `${MONTHS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+
 // single: one type is open (its name is the panel's heading), so the card's header carries only the column names and totals
-function table(items, byType, single = false) {
+// done: the Closed list - what was put in, what came back, and the closing date
+function table(items, byType, single = false, done = false) {
   if (!items.length) {
     return `<div class="empty"><div class="big">◔</div><p>No investments yet.</p>
       <p class="small faint">Add your stocks account, FD, RD, PPF, gold coins or silver bars to see them here.</p></div>`;
@@ -164,12 +239,15 @@ function table(items, byType, single = false) {
       && `${i.works_like === "chitty" ? "ends" : "matures"} ${esc(dateLabel(i.maturity_date))}`,
     i.rate && `${i.rate}%`,
   ].filter(Boolean).join(" | ");
+  const put = (i) => (done ? i.paid_in : i.invested), back = (i) => (done ? i.received : i.value);
   const row = (i) => `<a class="inv-row inv-grid" href="#/investment/${i.id}">
       <span class="inv-name"><span class="cell-main">${esc(i.name)}</span>${sub(i) ? `<span class="cell-sub">${sub(i)}</span>` : ""}</span>
-      <span class="num hide-sm">${money(i.invested)}</span>
-      <span class="num inv-val"><b>${money(i.value)}</b><small class="show-sm ${gainCls(i.gain)}">${i.gain ? money(i.gain, { sign: true }) : ""}</small></span>
-      <span class="num hide-sm">${gain(i.gain, i.gain_pct ?? (i.gain && i.invested ? Math.round(i.gain * 10000 / i.invested) / 100 : null))}</span>
-      <span class="hide-sm small muted inv-date"${i.since ? ` title="First invested on ${esc(dateLabel(i.since))}"` : ""}>${i.since ? esc(dateLabel(i.since)) : ""}</span>
+      <span class="num hide-sm">${money(put(i))}</span>
+      <span class="num inv-val"><b>${back(i) === null || back(i) === undefined ? `<span class="faint">—</span>` : money(back(i))}</b><small class="show-sm ${gainCls(i.gain)}">${i.gain ? money(i.gain, { sign: true }) : ""}</small></span>
+      <span class="num hide-sm">${gain(i.gain, i.gain_pct ?? (i.gain && put(i) ? Math.round(i.gain * 10000 / put(i)) / 100 : null))}</span>
+      ${done ? `<span class="hide-sm small muted inv-date inv-period" title="${i.since ? `${esc(dateLabel(i.since))} to ` : ""}${i.closed_on ? esc(dateLabel(i.closed_on)) : ""}">${i.closed_on
+          ? `<b>${i.since ? `${monYear(i.since)} – ` : ""}${monYear(i.closed_on)}</b><span>${heldFor(i.since, i.closed_on)}</span>` : ""}</span>`
+        : `<span class="hide-sm small muted inv-date"${i.since ? ` title="First invested on ${esc(dateLabel(i.since))}"` : ""}>${i.since ? esc(dateLabel(i.since)) : ""}</span>`}
     </a>`;
   // The card's header uses the same columns as its rows: each column's name sits above the type's total for it.
   const groupHtml = (t) => {
@@ -181,10 +259,10 @@ function table(items, byType, single = false) {
         ${single ? `<span class="inv-grp-cnt"><small>Investment</small></span>`
           : `<span class="inv-grp-title"><i></i><span class="inv-grp-name">${esc(first.type_label)}</span><span class="inv-grp-count">${list.length}</span>
           <span class="chev" aria-hidden="true">⌄</span></span>`}
-        <span class="num hide-sm"><small>Invested</small>${money(sum("invested"))}</span>
-        <span class="num inv-val"><small>Value</small><b>${money(sum("value"))}</b></span>
+        <span class="num hide-sm"><small>Invested</small>${money(sum(done ? "paid_in" : "invested"))}</span>
+        <span class="num inv-val"><small>${done ? "Received" : "Value"}</small><b>${money(sum(done ? "received" : "value"))}</b></span>
         <span class="num hide-sm ${gainCls(g)}"><small>Gain</small>${money(g, { sign: true })}</span>
-        <span class="hide-sm inv-date"><small>Invested on</small></span>
+        <span class="hide-sm inv-date"><small>${done ? "Period" : "Invested on"}</small></span>
       </${single ? "div" : "button"}>
       <div class="inv-rows">${list.map(row).join("")}</div>
     </section>`;
